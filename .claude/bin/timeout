@@ -1,0 +1,21 @@
+#!/usr/bin/perl
+# Minimal GNU-compatible timeout for macOS: timeout [-k DUR] [-s SIG] [--foreground] DUR CMD [ARGS]. Exits 124 on timeout.
+use strict; use warnings; use POSIX ();
+my ($sig, $kill) = ('TERM', 5);
+sub secs { my ($v) = @_; $v =~ /^(\d+(?:\.\d+)?)([smhd]?)$/ or do { print STDERR "timeout: invalid duration '$v'\n"; exit 125 }; $1 * {'' => 1, s => 1, m => 60, h => 3600, d => 86400}->{$2} }
+while (@ARGV && $ARGV[0] =~ /^-/) {
+  my $o = shift;
+  if ($o eq '-k' || $o eq '--kill-after') { $kill = secs(shift) } elsif ($o =~ /^--kill-after=(.+)/) { $kill = secs($1) }
+  elsif ($o eq '-s' || $o eq '--signal') { $sig = shift } elsif ($o =~ /^--signal=(.+)/) { $sig = $1 }
+  elsif ($o eq '--') { last }
+}
+@ARGV >= 2 or do { print STDERR "usage: timeout DURATION COMMAND [ARG]...\n"; exit 125 };
+my $dur = secs(shift); $sig =~ s/^SIG//;
+my $pid = fork() // exit 125;
+if (!$pid) { setpgrp(0, 0); no warnings 'exec'; exec { $ARGV[0] } @ARGV; print STDERR "timeout: failed to run command '$ARGV[0]': $!\n"; POSIX::_exit($!{ENOENT} ? 127 : 126) }
+my $hit = 0;
+$SIG{ALRM} = sub { if (!$hit++) { kill $sig, -$pid; alarm(POSIX::ceil($kill)) } else { kill 'KILL', -$pid } };
+$SIG{$_} = sub { kill 'TERM', -$pid } for qw(INT TERM HUP);
+alarm(POSIX::ceil($dur)) if $dur > 0;
+1 while waitpid($pid, 0) == -1 && $!{EINTR};
+my $st = $?; exit 124 if $hit; exit($st & 127 ? 128 + ($st & 127) : $st >> 8);
